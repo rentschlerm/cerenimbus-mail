@@ -52,6 +52,7 @@ public class MainActivity extends ComponentActivity {
     private ProgressBar progress;
     private ValueCallback<Uri[]> fileCallback;
     private int autoLoginTries = 0;
+    private long pausedAt = 0;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     private final ActivityResultLauncher<Intent> filePicker = registerForActivityResult(
@@ -355,10 +356,19 @@ public class MainActivity extends ComponentActivity {
     protected void onResume() {
         super.onResume();
         web.onResume();
+        // cPanel webmail drops idle sessions after a few minutes. If we were away a while,
+        // reopen the webmail so the saved login signs us straight back in.
+        if (pausedAt > 0 && System.currentTimeMillis() - pausedAt > 4 * 60_000L
+                && Prefs.autoLogin(this) && Prefs.hasAccount(this)) {
+            autoLoginTries = 0;
+            web.loadUrl(Prefs.webUrl(this));
+        }
+        pausedAt = 0;
     }
 
     @Override
     protected void onPause() {
+        pausedAt = System.currentTimeMillis();
         web.onPause();
         CookieManager.getInstance().flush();
         super.onPause();
