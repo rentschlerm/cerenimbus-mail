@@ -1,0 +1,66 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.rentschler.cerenimbusmail'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.rentschler.cerenimbusmail"
+        minSdk 24
+        targetSdk 34
+        versionCode Integer.parseInt(System.getenv("BUILD_NUMBER") ?: "1")
+        versionName "1.0." + (System.getenv("BUILD_NUMBER") ?: "1")
+    }
+
+    signingConfigs {
+        release {
+            storeFile file("cerenimbusmail.keystore")
+            storePassword "cerenimbusmail"
+            keyAlias "cerenimbusmail"
+            keyPassword "cerenimbusmail"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    packaging {
+        resources {
+            excludes += ['META-INF/LICENSE.md', 'META-INF/NOTICE.md', 'META-INF/LICENSE.txt',
+                         'META-INF/NOTICE.txt', 'META-INF/LICENSE', 'META-INF/NOTICE',
+                         'META-INF/DEPENDENCIES', 'META-INF/mimetypes.default', 'META-INF/mailcap.default']
+        }
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.13.1'
+    implementation 'androidx.activity:activity:1.9.3'
+    implementation 'androidx.work:work-runtime:2.9.1'
+    implementation 'androidx.security:security-crypto:1.0.0'
+    implementation 'com.sun.mail:android-mail:1.6.7'
+    implementation 'com.sun.mail:android-activation:1.6.7'
+}
+
+dependencies {
+    constraints {
+        implementation('org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22') { because 'align with kotlin-stdlib 1.8.22' }
+        implementation('org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22') { because 'align with kotlin-stdlib 1.8.22' }
+    }
+}
