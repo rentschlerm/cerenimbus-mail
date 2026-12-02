@@ -52,7 +52,7 @@ public final class MailChecker {
         props.put("mail.imaps.host", host);
         props.put("mail.imaps.port", String.valueOf(port));
         props.put("mail.imaps.connectiontimeout", "20000");
-        props.put("mail.imaps.timeout", longTimeout ? "1200000" : "45000");
+        props.put("mail.imaps.timeout", longTimeout ? "300000" : "45000");
         if (Prefs.trustCert(c)) {
             props.put("mail.imaps.ssl.trust", "*");
             props.put("mail.imaps.ssl.checkserveridentity", "false");

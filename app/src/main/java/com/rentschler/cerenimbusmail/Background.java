@@ -1,8 +1,11 @@
 package com.rentschler.cerenimbusmail;
 
+import android.app.AlarmManager;
+import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.os.SystemClock;
 
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
@@ -28,6 +31,7 @@ public final class Background {
         int mode = Prefs.mode(app);
         if (mode == 0 || !Prefs.hasAccount(app)) {
             wm.cancelUniqueWork(WORK);
+            cancelWatchdog(app);
             app.stopService(new Intent(app, IdleService.class));
             return;
         }
@@ -35,6 +39,7 @@ public final class Background {
                 .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build();
         wm.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.UPDATE, req);
+        scheduleWatchdog(app);
         if (mode == 2) {
             try {
                 ContextCompat.startForegroundService(app, new Intent(app, IdleService.class));
@@ -43,6 +48,52 @@ public final class Background {
             }
         } else {
             app.stopService(new Intent(app, IdleService.class));
+        }
+    }
+
+    private static PendingIntent watchdogIntent(Context c) {
+        Intent i = new Intent(c, WatchdogReceiver.class);
+        return PendingIntent.getBroadcast(c, 42, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    /**
+     * Backup to WorkManager: an alarm every ~10 minutes that is allowed to fire even while the
+     * phone dozes. It checks the inbox and restarts the instant connection if Android killed it.
+     */
+    public static void scheduleWatchdog(Context c) {
+        try {
+            AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    SystemClock.elapsedRealtime() + 10 * 60_000L, watchdogIntent(c.getApplicationContext()));
+        } catch (Exception ignored) {}
+    }
+
+    private static void cancelWatchdog(Context c) {
+        try {
+            ((AlarmManager) c.getSystemService(Context.ALARM_SERVICE)).cancel(watchdogIntent(c));
+        } catch (Exception ignored) {}
+    }
+
+    public static class WatchdogReceiver extends BroadcastReceiver {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            Context app = context.getApplicationContext();
+            if (Prefs.mode(app) == 0 || !Prefs.hasAccount(app)) return;
+            scheduleWatchdog(app);
+            if (Prefs.mode(app) == 2) {
+                try {
+                    ContextCompat.startForegroundService(app, new Intent(app, IdleService.class));
+                } catch (Exception ignored) {}
+            }
+            final PendingResult pending = goAsync();
+            new Thread(() -> {
+                try {
+                    MailChecker.check(app);
+                } catch (Exception ignored) {
+                } finally {
+                    pending.finish();
+                }
+            }).start();
         }
     }
 

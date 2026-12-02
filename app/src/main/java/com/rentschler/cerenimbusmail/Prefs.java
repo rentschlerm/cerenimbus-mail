@@ -22,6 +22,7 @@ public final class Prefs {
     public static final String LAST_ERROR = "lastError";
     public static final String ERROR_NOTIFIED = "errorNotified";
     public static final String PROMPT_SHOWN = "promptShown";
+    public static final String MODE_MIGRATED = "modeMigrated2";
 
     public static final String DEFAULT_HOST = "mail.cerenimbus.com";
     public static final int DEFAULT_PORT = 993;
@@ -58,7 +59,7 @@ public final class Prefs {
     }
     public static boolean autoLogin(Context c) { return get(c).getBoolean(AUTO_LOGIN, true); }
     public static boolean trustCert(Context c) { return get(c).getBoolean(TRUST_CERT, false); }
-    public static int mode(Context c) { return get(c).getInt(MODE, 1); }
+    public static int mode(Context c) { return get(c).getInt(MODE, 2); }
 
     public static boolean hasAccount(Context c) {
         return !email(c).isEmpty() && !password(c).isEmpty();

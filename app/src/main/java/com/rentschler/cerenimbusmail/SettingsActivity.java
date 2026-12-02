@@ -37,6 +37,7 @@ public class SettingsActivity extends ComponentActivity {
     private RadioGroup mode;
     private TextView status;
     private Button save;
+    private TextView batteryStatus;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     private int dp(int v) {
@@ -76,8 +77,8 @@ public class SettingsActivity extends ComponentActivity {
         form.addView(section("New-mail notifications"));
         mode = new RadioGroup(this);
         mode.addView(radio(0, "Off"));
-        mode.addView(radio(1, "Every 15 minutes (lightest on battery)"));
-        mode.addView(radio(2, "Instant (keeps a small silent notification)"));
+        mode.addView(radio(1, "Every 10–15 minutes (lighter on battery, can be delayed)"));
+        mode.addView(radio(2, "Instant — recommended (keeps a small silent notification)"));
         mode.check(1000 + Prefs.mode(this));
         form.addView(mode);
 
@@ -86,7 +87,17 @@ public class SettingsActivity extends ComponentActivity {
         battery.setAllCaps(false);
         battery.setOnClickListener(v -> askBatteryExemption());
         form.addView(battery);
-        form.addView(note("Some phones (Xiaomi, Oppo, Vivo, Realme) stop apps in the background. Tap the button above and choose Allow so notifications keep coming."));
+        batteryStatus = note("");
+        form.addView(batteryStatus);
+
+        Button autostart = new Button(this);
+        autostart.setText("Phone's Auto-start setting");
+        autostart.setAllCaps(false);
+        autostart.setOnClickListener(v -> openAutostart());
+        form.addView(autostart);
+        form.addView(note("Xiaomi, Oppo, Vivo, Realme, Huawei and Samsung phones stop apps in the background on their own. "
+                + "Turn ON Auto-start for Cerenimbus Mail, and set Battery to \"No restrictions\" / \"Unrestricted\". "
+                + "Also don't swipe the app away from Recents (on Xiaomi you can lock it there)."));
 
         autoLogin = new CheckBox(this);
         autoLogin.setText("Sign in to webmail automatically");
@@ -195,6 +206,35 @@ public class SettingsActivity extends ComponentActivity {
         }
     }
 
+    /** Opens the manufacturer's auto-start / background manager, falling back to app info. */
+    private void openAutostart() {
+        String[][] targets = {
+                {"com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"},
+                {"com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"},
+                {"com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"},
+                {"com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity"},
+                {"com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"},
+                {"com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"},
+                {"com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"},
+                {"com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"},
+                {"com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity"},
+                {"com.asus.mobilemanager", "com.asus.mobilemanager.autostart.AutoStartActivity"},
+        };
+        for (String[] t : targets) {
+            try {
+                Intent i = new Intent().setClassName(t[0], t[1]).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+                return;
+            } catch (Exception ignored) {}
+        }
+        try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    .setData(Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            startActivity(new Intent(Settings.ACTION_SETTINGS));
+        }
+    }
+
     private TextView section(String text) {
         TextView t = new TextView(this);
         t.setText(text);
@@ -241,6 +281,12 @@ public class SettingsActivity extends ComponentActivity {
     protected void onResume() {
         super.onResume();
         if (status != null) showStatus(Prefs.get(this));
+        if (batteryStatus != null) {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            boolean ok = Build.VERSION.SDK_INT < 23 || pm.isIgnoringBatteryOptimizations(getPackageName());
+            batteryStatus.setTextColor(ok ? 0xFF047857 : 0xFFB91C1C);
+            batteryStatus.setText(ok ? "✓ Background running allowed" : "⚠ Battery saver can hold notifications — tap the button above and choose Allow");
+        }
         View v = getCurrentFocus();
         if (v == null && email != null && email.getText().length() == 0) email.requestFocus();
     }

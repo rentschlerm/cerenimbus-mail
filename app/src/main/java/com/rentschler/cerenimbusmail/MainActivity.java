@@ -210,6 +210,12 @@ public class MainActivity extends ComponentActivity {
                 Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS);
         }
+        if (!Prefs.get(this).getBoolean(Prefs.MODE_MIGRATED, false)) {
+            // v1.0.2 defaulted to 15-minute checks, which Android delays a lot. Switch to instant once.
+            android.content.SharedPreferences.Editor ed = Prefs.get(this).edit().putBoolean(Prefs.MODE_MIGRATED, true);
+            if (Prefs.get(this).getInt(Prefs.MODE, 2) == 1) ed.putInt(Prefs.MODE, 2);
+            ed.apply();
+        }
         Background.apply(this);
         maybeShowSetupPrompt();
     }

@@ -1,10 +1,14 @@
 package com.rentschler.cerenimbusmail;
 
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 
 import androidx.core.app.ServiceCompat;
 
@@ -19,20 +23,31 @@ import javax.mail.Store;
 
 /**
  * "Instant" mode: keeps an IMAP IDLE connection open so the server tells us the
- * moment new mail lands, instead of waiting for the 15-minute check.
+ * moment new mail lands, instead of waiting for a periodic check.
+ *
+ * Mobile networks silently drop idle connections after a few minutes, so the
+ * connection is poked every 4 minutes and any connection that stops answering
+ * is abandoned after 5 minutes and reopened (with a fresh inbox check).
  */
 public class IdleService extends Service {
+    private static final long KEEPALIVE_MIN = 4;
+
     private volatile boolean running;
     private Thread worker;
     private volatile Store store;
     private volatile IMAPFolder folder;
     private ScheduledExecutorService keepAlive;
+    private ConnectivityManager.NetworkCallback netCallback;
+    private PowerManager.WakeLock wakeLock;
 
     @Override
     public void onCreate() {
         super.onCreate();
         int type = Build.VERSION.SDK_INT >= 34 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE : 0;
         ServiceCompat.startForeground(this, Notifier.SERVICE_ID, Notifier.serviceNotification(this), type);
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CerenimbusMail:check");
+        wakeLock.setReferenceCounted(false);
     }
 
     @Override
@@ -41,42 +56,76 @@ public class IdleService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (worker == null) {
+        if (worker == null || !worker.isAlive()) {
             running = true;
             worker = new Thread(this::loop, "imap-idle");
             worker.start();
             keepAlive = Executors.newSingleThreadScheduledExecutor();
-            // Poke the connection every 9 minutes so routers/servers don't drop it silently.
-            keepAlive.scheduleWithFixedDelay(() -> {
-                IMAPFolder f = folder;
-                if (f != null && f.isOpen()) {
-                    try { f.getMessageCount(); } catch (Exception ignored) {}
-                }
-            }, 9, 9, TimeUnit.MINUTES);
+            keepAlive.scheduleWithFixedDelay(this::poke, KEEPALIVE_MIN, KEEPALIVE_MIN, TimeUnit.MINUTES);
+            watchNetwork();
         }
         return START_STICKY;
     }
 
+    /** Sends a NOOP; this also ends the current IDLE so a dead connection gets noticed. */
+    private void poke() {
+        IMAPFolder f = folder;
+        if (f != null && f.isOpen()) {
+            try { f.getMessageCount(); } catch (Exception ignored) {}
+        }
+    }
+
+    /** When the phone switches Wi-Fi/mobile data, drop the old connection and reconnect right away. */
+    private void watchNetwork() {
+        if (netCallback != null) return;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            netCallback = new ConnectivityManager.NetworkCallback() {
+                private Network current;
+
+                @Override
+                public void onAvailable(Network network) {
+                    if (current != null && !current.equals(network)) restartConnection();
+                    current = network;
+                }
+
+                @Override
+                public void onLost(Network network) {
+                    if (network.equals(current)) current = null;
+                }
+            };
+            cm.registerDefaultNetworkCallback(netCallback);
+        } catch (Exception ignored) {
+            netCallback = null;
+        }
+    }
+
+    private void restartConnection() {
+        new Thread(this::closeAll).start(); // makes idle() throw; the loop reconnects quickly
+        Thread w = worker;
+        if (w != null) w.interrupt();       // cut a reconnect back-off short
+    }
+
     private void loop() {
-        long backoff = 30;
+        long backoff = 15;
         while (running) {
             try {
-                MailChecker.check(this);
+                checkWithWakeLock();
                 store = MailChecker.connect(this, true);
                 IMAPFolder f = (IMAPFolder) store.getFolder("INBOX");
                 f.open(Folder.READ_ONLY);
                 folder = f;
-                backoff = 30;
+                backoff = 15;
                 int lastCount = f.getMessageCount();
                 while (running && f.isOpen()) {
-                    f.idle(true); // returns when the server reports a change (or keep-alive pokes it)
+                    f.idle(true); // returns when the server reports a change, or on keep-alive
                     if (!running) break;
                     int count = f.getMessageCount();
-                    if (count > lastCount) MailChecker.check(this);
+                    if (count > lastCount) checkWithWakeLock();
                     lastCount = count;
                 }
             } catch (Exception e) {
-                // network change, server restart, etc. — reconnect after a pause
+                // network change, dead connection, server restart — reconnect after a pause
             } finally {
                 closeAll();
             }
@@ -84,9 +133,19 @@ public class IdleService extends Service {
             try {
                 Thread.sleep(backoff * 1000);
             } catch (InterruptedException ie) {
-                break;
+                if (!running) break;
             }
-            backoff = Math.min(backoff * 2, 600);
+            backoff = Math.min(backoff * 2, 300);
+        }
+    }
+
+    private void checkWithWakeLock() {
+        try {
+            wakeLock.acquire(90_000L); // keep the CPU awake long enough to fetch and notify
+            MailChecker.check(this);
+        } catch (Exception ignored) {
+        } finally {
+            try { if (wakeLock.isHeld()) wakeLock.release(); } catch (Exception ignored) {}
         }
     }
 
@@ -103,10 +162,24 @@ public class IdleService extends Service {
     public void onDestroy() {
         running = false;
         if (keepAlive != null) keepAlive.shutdownNow();
+        if (netCallback != null) {
+            try {
+                ((ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE)).unregisterNetworkCallback(netCallback);
+            } catch (Exception ignored) {}
+            netCallback = null;
+        }
         new Thread(this::closeAll).start();
         if (worker != null) worker.interrupt();
         worker = null;
+        try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); } catch (Exception ignored) {}
         super.onDestroy();
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // Swiping the app away from Recents: make sure the alarm watchdog brings us back.
+        Background.scheduleWatchdog(this);
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override
